@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import { lazy, Suspense, type ReactNode } from 'react'
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
 import { Layout, ResearcherLayout } from './components/Layout'
 import { Card, Spinner } from './components/ui'
@@ -6,6 +6,7 @@ import { AuthProvider, useAuth } from './context/AuthContext'
 import { ChildProvider, useChildren } from './context/ChildContext'
 import { CONSENT_VERSION } from './content/consent'
 import { I18nProvider, useI18n } from './i18n'
+import { ActivityTracker } from './lib/activity'
 import { firebaseConfigured } from './lib/firebase'
 import { AccountPage } from './pages/AccountPage'
 import { AssessmentResultPage } from './pages/AssessmentResultPage'
@@ -28,15 +29,33 @@ import { RoutinesPage } from './pages/RoutinesPage'
 import { TrackPage } from './pages/TrackPage'
 import { TrendsPage } from './pages/TrendsPage'
 
+const AdminApp = lazy(() => import('./admin/AdminApp'))
+
 export default function App() {
   return (
     <I18nProvider>
       {firebaseConfigured ? (
-        <AuthProvider>
-          <BrowserRouter>
-            <Gate />
-          </BrowserRouter>
-        </AuthProvider>
+        <BrowserRouter>
+          <Routes>
+            {/* Department admin panel: separate login and session, loaded only when /admin is opened. */}
+            <Route
+              path="/admin/*"
+              element={
+                <Suspense fallback={<Spinner />}>
+                  <AdminApp />
+                </Suspense>
+              }
+            />
+            <Route
+              path="*"
+              element={
+                <AuthProvider>
+                  <Gate />
+                </AuthProvider>
+              }
+            />
+          </Routes>
+        </BrowserRouter>
       ) : (
         <SetupNotice />
       )}
@@ -61,9 +80,17 @@ function Gate() {
   if (!profile) return <Spinner label={t('loading')} />
   if (profile.consent?.general?.version !== CONSENT_VERSION) return <ConsentPage />
 
-  if (profile.mode === 'researcher') return <ResearcherRoutes />
+  const tracker = <ActivityTracker uid={profile.uid} mode={profile.mode} />
+  if (profile.mode === 'researcher')
+    return (
+      <>
+        {tracker}
+        <ResearcherRoutes />
+      </>
+    )
   return (
     <ChildProvider>
+      {tracker}
       <SignedInRoutes />
     </ChildProvider>
   )

@@ -1,6 +1,7 @@
 import { EmailAuthProvider, deleteUser, reauthenticateWithCredential } from 'firebase/auth'
 import { collection, deleteDoc, doc, getDocs } from 'firebase/firestore'
 import { auth, db } from './firebase'
+import { deleteMyActivity, getMyActivity } from './activity'
 import { deleteChildEverywhere, removeMember } from './db'
 import type { Child, UserProfile } from './types'
 
@@ -18,12 +19,13 @@ export async function deleteMyAccount(profile: UserProfile, children: Child[], p
     if (c.ownerUid === profile.uid) await deleteChildEverywhere(c)
     else await removeMember(c.id, profile.uid)
   }
+  await deleteMyActivity(profile.uid).catch(() => {})
   await deleteDoc(doc(db, 'users', profile.uid))
   await deleteUser(user)
 }
 
 /** Everything recorded for the given children, as a JSON file the user can keep. */
-export async function exportChildrenData(children: Child[]) {
+export async function exportChildrenData(children: Child[], uid: string) {
   const out: Record<string, unknown>[] = []
   for (const c of children) {
     const sub = async (name: string) => (await getDocs(collection(db, 'children', c.id, name))).docs.map((d) => ({ id: d.id, ...d.data() }))
@@ -43,7 +45,7 @@ export async function exportChildrenData(children: Child[]) {
       routines: (await sub('routines')).map((r) => ({ ...r, slides: '(omitted)' })),
     })
   }
-  const blob = new Blob([JSON.stringify({ exportedAt: new Date().toISOString(), children: out }, null, 2)], { type: 'application/json' })
+  const blob = new Blob([JSON.stringify({ exportedAt: new Date().toISOString(), children: out, appUsage: await getMyActivity(uid).catch(() => []) }, null, 2)], { type: 'application/json' })
   const url = URL.createObjectURL(blob)
   const a = document.createElement('a')
   a.href = url

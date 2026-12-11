@@ -331,10 +331,11 @@ function DataCard() {
 
 function ExportButton() {
   const { children } = useChildren()
+  const profile = useProfile()
   const { tl } = useI18n()
   const [busy, setBusy] = useState(false)
   return (
-    <Button variant="secondary" loading={busy} onClick={async () => (setBusy(true), await exportChildrenData(children).finally(() => setBusy(false)))}>
+    <Button variant="secondary" loading={busy} onClick={async () => (setBusy(true), await exportChildrenData(children, profile.uid).finally(() => setBusy(false)))}>
       <Download className="h-4 w-4" /> {tl(T('Download my data (JSON)', 'मेरा डेटा डाउनलोड करें (JSON)'))}
     </Button>
   )

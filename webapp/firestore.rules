@@ -28,8 +28,13 @@ service cloud.firestore {
     function isResearcherOf(childId) {
       return signedIn() && childDoc(childId).researcherUid == me();
     }
+    // Department admins: an admins/{uid} document, which can only be created in the Firebase console.
+    // Admins can read everything (except researchers' private notes) and write nothing but their audit log.
+    function isAdmin() {
+      return signedIn() && exists(/databases/$(database)/documents/admins/$(me()));
+    }
     function canRead(childId) {
-      return isMember(childId) || isResearcherOf(childId);
+      return isMember(childId) || isResearcherOf(childId) || isAdmin();
     }
     function authoredByMe(childId) {
       return request.resource.data.authorUid == me()
@@ -44,7 +49,7 @@ service cloud.firestore {
 
     // ---- User profiles: private to their owner; mode can't change after sign-up ----
     match /users/{uid} {
-      allow read: if signedIn() && me() == uid;
+      allow read: if (signedIn() && me() == uid) || isAdmin();
       allow create: if signedIn() && me() == uid
         && request.resource.data.uid == uid
         && request.resource.data.mode in ['individual', 'researcher']
@@ -69,7 +74,7 @@ service cloud.firestore {
 
     // ---- Children ----
     match /children/{childId} {
-      allow read: if signedIn() && (me() in resource.data.memberUids || resource.data.researcherUid == me());
+      allow read: if signedIn() && (me() in resource.data.memberUids || resource.data.researcherUid == me() || isAdmin());
 
       // Individual users create child profiles together with their join code.
       allow create: if signedIn()
@@ -208,7 +213,7 @@ service cloud.firestore {
     match /studies/{sid} {
       // Study info (title, description, consent) is shown to anyone holding the invitation code.
       allow get: if signedIn();
-      allow list: if signedIn() && resource.data.ownerUid == me();
+      allow list: if signedIn() && (resource.data.ownerUid == me() || isAdmin());
       allow create: if signedIn()
         && userDoc().mode == 'researcher'
         && request.resource.data.ownerUid == me()
@@ -218,7 +223,7 @@ service cloud.firestore {
       allow delete: if false;
 
       match /participants/{childId} {
-        allow read: if signedIn() && (studyDoc(sid).ownerUid == me() || me() in childDoc(childId).memberUids);
+        allow read: if signedIn() && (studyDoc(sid).ownerUid == me() || me() in childDoc(childId).memberUids || isAdmin());
 
         // A contributor enrols the child after accepting the study consent (needs the study code).
         function validEnrolment() {
@@ -253,6 +258,43 @@ service cloud.firestore {
         }
       }
     }
+
+    // ---- Admin panel ----
+    // Admin accounts are made by hand in the Firebase console (Firestore → admins → document id = the
+    // user's Auth UID). Nobody can create, change or list them from the app.
+    match /admins/{uid} {
+      allow get: if signedIn() && me() == uid;
+      allow list, write: if false;
+    }
+
+    // Append-only record of admin sign-ins and what they opened.
+    match /adminLog/{id} {
+      allow read: if isAdmin();
+      allow create: if isAdmin()
+        && request.resource.data.uid == me()
+        && request.resource.data.keys().hasOnly(['uid', 'email', 'action', 'target', 'at']);
+      allow update, delete: if false;
+    }
+
+    // Usage: one document per user per day (sessions, active minutes, hours of day, pages opened).
+    // Users write only their own; admins read all.
+    match /activity/{id} {
+      allow read: if isAdmin() || (signedIn() && resource.data.uid == me());
+      allow create, update: if signedIn()
+        && request.resource.data.uid == me()
+        && id == me() + '_' + request.resource.data.date
+        && request.resource.data.keys().hasOnly(['uid', 'date', 'mode', 'sessions', 'minutes', 'hours', 'pages', 'lastAt']);
+      allow delete: if signedIn() && resource.data.uid == me();
+    }
+
+    // Admins read across all children with collection-group queries.
+    match /{path=**}/entries/{id} { allow read: if isAdmin(); }
+    match /{path=**}/incidents/{id} { allow read: if isAdmin(); }
+    match /{path=**}/assessments/{id} { allow read: if isAdmin(); }
+    match /{path=**}/interventions/{id} { allow read: if isAdmin(); }
+    match /{path=**}/logs/{id} { allow read: if isAdmin(); }
+    match /{path=**}/tasks/{id} { allow read: if isAdmin(); }
+    match /{path=**}/participants/{id} { allow read: if isAdmin(); }
 
     match /studyCodes/{code} {
       allow get: if signedIn();

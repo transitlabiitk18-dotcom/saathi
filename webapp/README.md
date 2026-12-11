@@ -29,6 +29,19 @@ server-side access control. It runs on the free Spark plan.
 | Follow-up | Baseline and follow-up questionnaires are prompted to the family automatically, based on the study's schedule and dates. |
 | Withdrawal | A participant requests it and chooses whether research data is deleted. The researcher approves; the research-only data (tasks, researcher-assigned interventions, notes) is deleted if requested, and the researcher's access is removed. |
 
+**Department admin** (`/admin`, not linked from the app)
+
+| Area | What it does |
+|---|---|
+| Overview | Users, daily / weekly / monthly active users, records per day by type, sign-ups per week, hour-of-day usage, most-used screens, most active users, children with no records for 14+ days. |
+| Users | Every account with status (active ≤ 7 days, lapsing 8–30, inactive > 30, never used), last active, active days, sessions and time in app (30 days), records, linked children / studies. Search, filters, sorting, CSV. A user page shows a 13-week usage grid, daily minutes and records, screens opened, consent and recent records. |
+| Patients | Every child: age, diagnosis, care team, study, records in 7 / 30 days, days tracked, last record, questionnaires, interventions, incidents. CSV. A patient page shows tracking grid, care team contributions, questionnaire results, interventions with session counts, incidents, researcher tasks and recent activity. |
+| Studies | All studies with researcher, enrolment state and participants (active, withdrawal requested, withdrawn). |
+| Activity feed | Every diary entry, incident, questionnaire and session across the app, newest first. |
+| Audit log | Admin sign-ins, sign-outs, users and patients opened, CSV downloads. Append-only. |
+
+Admins can read everything except researchers' private progress notes, and cannot change any data.
+
 ## Setup
 
 1. Firebase console → create a project → **Authentication**: enable Email/Password → **Firestore**: create a database (e.g. `asia-south1`).
@@ -44,6 +57,29 @@ server-side access control. It runs on the free Spark plan.
    ```
 
 If you created test data with the first prototype, delete the old `children`, `codes` and `users` documents in the Firestore console; the data model has changed.
+
+## Admin panel setup
+
+Admin accounts are never created from the app.
+
+1. Publish the latest [firestore.rules](firestore.rules) (they add the `admins`, `adminLog` and `activity` rules).
+2. Firebase console → **Authentication → Users → Add user**: the admin's email and a strong password. Copy the new **User UID**.
+   Use an account that is only for admin work, not someone's family or researcher login.
+3. Firestore → **Start collection** `admins` → document ID = that UID → add a field, e.g. `email` (string). The document's existence is what grants access.
+4. Open `https://<your-site>/admin` and sign in.
+
+To remove an admin, delete their `admins/{uid}` document (and disable the user in Authentication).
+
+**How it is protected**
+
+- Access is enforced by Firestore rules (`isAdmin()` = an `admins/{uid}` document exists), not by the page. Nobody can create or list admin documents from the app.
+- Separate login: the admin panel uses its own Firebase app instance, so it does not share the family / researcher session in the same browser. The session ends when the tab closes, or after 15 minutes idle.
+- Signing in with a non-admin account is refused and signed out straight away. Wrong passwords get one generic message, and the form locks for 10 minutes after 5 failures (Firebase also throttles).
+- No patient data is cached on the admin's disk (in-memory Firestore cache). `/admin` is served with `noindex`, `X-Frame-Options: DENY` and `no-store` headers ([firebase.json](firebase.json)), and its code is a separate bundle that family users never download.
+- Every admin sign-in, page view of a user or patient, and CSV download is written to the append-only `adminLog`.
+- Optional, stronger: enable multi-factor authentication (needs the Identity Platform upgrade in Firebase Authentication).
+
+**Usage data.** From this version the app writes one small document per user per day to `activity/{uid}_{date}`: number of sessions, active minutes, hours of day and screens opened. No answers or child data. Usage before this version is estimated from the records people wrote. Users' own usage is included in "Download my data" and deleted with their account.
 
 ## Data model (Firestore)
 
@@ -63,6 +99,9 @@ studies/{sid}                       ownerUid, title, duration, instruments[], co
   participants/{childId}            publicId, dates, status, deleteDataRequested
     notes/{id}                      researcher-only progress notes
 studyCodes/{CODE}                   studyId, ownerUid
+activity/{uid_date}                 uid, date, mode, sessions, minutes, hours{}, pages{}, lastAt   (usage, admin-readable)
+admins/{uid}                        exists = department admin                                        (console only)
+adminLog/{id}                       uid, email, action, target, at                                   (append-only)
 ```
 
 ## Where to edit content
@@ -79,5 +118,6 @@ studyCodes/{CODE}                   studyId, ownerUid
 - **Licences pending:** until the M-CHAT-R licence arrives, the app uses the team's own inspired questions (Checklist 1) with provisional, unvalidated score bands; swap in the official items once licensed. ATEC licence also to be requested. Hindi item text is a working translation.
 - **Reminders** work in-app and as browser notifications while a tab is open. Push notifications with the app closed would need Cloud Functions (Blaze plan).
 - **One study per child at a time.**
+- **Admin panel scale:** it loads the whole dataset on open, which is fine for a few hundred families; beyond a few thousand it should move to counters kept by Cloud Functions.
 - **No audio recording** (decided by the team).
 - The researcher sees the child's Child ID in the app, but the child's name is still in the Firestore document they can read.
